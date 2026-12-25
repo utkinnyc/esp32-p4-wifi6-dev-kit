@@ -1,0 +1,16 @@
+{
+  "bridge": {
+    "name": "Homebridge VPS",
+    "username": "0E:00:00:00:00:01",
+    "port": 51826,
+    "pin": "031-45-154"
+  },
+  "accessories": [],
+  "platforms": [
+    {
+      "platform": "config",
+      "name": "Config",
+      "port": 8581
+    }
+  ]
+}

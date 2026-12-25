@@ -1,0 +1,17 @@
+dns-sd
+-P
+Homebridge A3BA 0694
+_hap._tcp
+local
+51826
+homebridge-vps.local
+203.0.113.10
+c#=12
+ci=2
+ff=0
+id=0E:5F:66:56:A3:BA
+md=homebridge
+pv=1.1
+s#=1
+sf=0
+sh=3E6uBw==

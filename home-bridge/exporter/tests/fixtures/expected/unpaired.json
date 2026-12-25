@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "instance_name": "Homebridge CB36",
+  "hostname": "homebridge-vps",
+  "addresses": [
+    "203.0.113.10",
+    "198.51.100.7"
+  ],
+  "port": 51826,
+  "txt": {
+    "c#": "4",
+    "ci": "2",
+    "ff": "0",
+    "id": "E1:91:1A:70:85:AA",
+    "md": "homebridge",
+    "pv": "1.1",
+    "s#": "1",
+    "sf": "1",
+    "sh": "yf4bzw=="
+  }
+}

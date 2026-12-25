@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copy to ~/Library/LaunchAgents/com.example.homebridge-announcer.plist and replace the placeholders. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.example.homebridge-announcer</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOUR_USER/.cargo/bin/announcer-mac</string>
+    <string>http://VPS_HOST:8090/bridge-record.json</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <!-- false (the default) makes launchd kill dns-sd along with the announcer. -->
+  <key>AbandonProcessGroup</key>
+  <false/>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/homebridge-announcer.log</string>
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/homebridge-announcer.log</string>
+</dict>
+</plist>

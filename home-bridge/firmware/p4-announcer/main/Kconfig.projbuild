@@ -1,0 +1,28 @@
+menu "P4 announcer"
+
+    config ANNOUNCER_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+
+    config ANNOUNCER_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+        help
+            Leave empty for an open network. Stored in sdkconfig, which is gitignored.
+
+    config ANNOUNCER_RECORD_URL
+        string "Bridge record URL"
+        default ""
+        help
+            For example http://<vps>:8090/bridge-record.json
+
+    config ANNOUNCER_HOSTNAME
+        string "This board's mDNS hostname"
+        default "p4-announcer"
+
+    config ANNOUNCER_POLL_SECONDS
+        int "Seconds between record fetches"
+        default 60
+        range 10 3600
+
+endmenu
