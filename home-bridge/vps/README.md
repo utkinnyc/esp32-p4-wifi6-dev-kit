@@ -5,22 +5,26 @@ Homebridge on a VPS, plus a sidecar that exports the bridge record and a read-on
 | Service | Image | Port |
 |---|---|---|
 | `homebridge` | `homebridge/homebridge:2026-12-22` | 51826/tcp (HAP, public), 8581 (UI, `127.0.0.1` only) |
-| `record-exporter` | `python:3.13.18-slim` | none; writes `/records/bridge-record.json` every 30 s |
+| `record-exporter` | `home-bridge-exporter:local`, built from `../exporter/Dockerfile` (context `home-bridge/`) | none; writes `/records/bridge-record.json` every 30 s |
 | `record-server` | `nginx:1.30.9-alpine` | 8090/tcp, serves only `GET /bridge-record.json` |
 
 Bridge networking, not host mode: mDNS does nothing on a VPS. The home LAN announcer does the advertising.
 
 ## Deploy (run these yourself, after go-ahead)
 
-Needs Docker Engine with Compose v2 on the VPS.
+Needs Docker Engine with Compose v2 on the VPS, and the whole repo checked out: the exporter image builds from `home-bridge/`.
 
 ```sh
 git clone <this repo> && cd <repo>/home-bridge/vps
 cp .env.example .env        # set RECORD_HOSTNAME and the VPS's public IPv4 in RECORD_ADDRESSES
-docker compose up -d
-docker compose logs -f homebridge
+docker compose up -d --build
+docker compose logs -f homebridge record-exporter
 curl -s http://127.0.0.1:8090/bridge-record.json
 ```
+
+The first `--build` compiles the Rust exporter on the VPS. Expect several minutes on a 1 vCPU box and around 1 to 2 GB of RAM while linking; on a 1 GB VPS, add swap first. Later builds reuse Docker's layer cache. After `git pull`, run `docker compose up -d --build` again.
+
+The compose file passes only arguments (`--storage … --output … --watch 30`) to the exporter, so it assumes the image's entrypoint is the `exporter` binary. If `exporter/Dockerfile` changes that, update `command:` here.
 
 Homebridge writes a real `homebridge-data/config.json` on first run, with its own `username` and `pin`. `config.json.example` only shows the shape. To start from it instead, copy it to `homebridge-data/config.json` before the first `up` and change `username` and `pin`.
 
@@ -61,4 +65,8 @@ Then open <http://localhost:8581>.
 
 ## Check
 
-`bash ci.sh` runs `docker compose config` against `.env.example`, parses `config.json.example`, and shellchecks itself if shellcheck is present.
+`bash ci.sh` (needs Docker, cargo and a free port 8090; never builds the exporter image):
+
+1. Parses `config.json.example` and shellchecks itself if shellcheck is present.
+2. Runs `docker compose config` against `.env.example`, then checks the rendered config: 8581 binds to `127.0.0.1` only, HAP publishes `51826:51826`, and the exporter's Dockerfile path is `home-bridge/exporter/Dockerfile`.
+3. Starts only `record-server` under a throwaway project name, copies `../contracts/examples/valid-paired.json` into its volume, and checks `GET /bridge-record.json` returns 200, `Cache-Control: no-store` and a body that passes `validate-record`, and that `/` and other paths return 404. A trap removes the containers and volume.

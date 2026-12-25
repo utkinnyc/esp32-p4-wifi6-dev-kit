@@ -14,26 +14,26 @@ services:
       - ./homebridge-data:/homebridge
 
   record-exporter:
-    image: python:3.13.18-slim
+    build:
+      context: ..
+      dockerfile: exporter/Dockerfile
+    image: home-bridge-exporter:local
+    pull_policy: build
     restart: unless-stopped
     depends_on:
       - homebridge
     environment:
-      PYTHONDONTWRITEBYTECODE: "1"
       RECORD_HOSTNAME: ${RECORD_HOSTNAME:?set RECORD_HOSTNAME in .env}
       RECORD_ADDRESSES: ${RECORD_ADDRESSES:?set RECORD_ADDRESSES in .env}
-    command: ["python3", "/app/export_record.py", "--storage", "/homebridge", "--output", "/records/bridge-record.json", "--watch", "30"]
+    # The image's entrypoint is the exporter binary.
+    command: ["--storage", "/homebridge", "--output", "/records/bridge-record.json", "--watch", "30"]
     volumes:
-      - ../exporter:/app:ro
-      - ../contracts:/contracts:ro
       - ./homebridge-data:/homebridge:ro
       - records:/records
 
   record-server:
     image: nginx:1.30.9-alpine
     restart: unless-stopped
-    depends_on:
-      - record-exporter
     ports:
       - "8090:8090/tcp"
     volumes:
