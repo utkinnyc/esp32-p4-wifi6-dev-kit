@@ -1,0 +1,10 @@
+{
+  "bridge": {
+    "name": "Homebridge",
+    "username": "E1:91:1A:70:85:AA",
+    "port": 51826,
+    "pin": "031-45-154"
+  },
+  "accessories": [],
+  "platforms": []
+}

@@ -1,0 +1,12 @@
+{
+  "bridge": {
+    "name": "VPS Bridge",
+    "username": "c8:d8:58:c6:63:f5",
+    "port": "51827",
+    "pin": "031-45-154",
+    "setupID": "7OSX",
+    "model": "vps-bridge"
+  },
+  "accessories": [],
+  "platforms": []
+}
