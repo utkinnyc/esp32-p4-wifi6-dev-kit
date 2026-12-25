@@ -1,0 +1,15 @@
+[package]
+name = "bridge-record"
+version = "0.1.0"
+description = "Bridge record v1: parse, validate and compare"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
