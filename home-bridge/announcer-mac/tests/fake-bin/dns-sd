@@ -1,0 +1,5 @@
+#!/bin/bash
+# Test stand-in for macOS dns-sd: records its argv, then idles like a live registration.
+printf '%s\0' "$@" >"${FAKE_DNS_SD_LOG:?}/$$.argv"
+echo "$$" >>"$FAKE_DNS_SD_LOG/starts"
+exec sleep 600

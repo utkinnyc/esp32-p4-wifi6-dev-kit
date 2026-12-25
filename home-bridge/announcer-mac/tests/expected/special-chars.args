@@ -1,0 +1,17 @@
+dns-sd
+-P
+Living Room *Bridge* $HOME
+_hap._tcp
+local
+51826
+homebridge-vps.local
+203.0.113.10
+c#=4
+ff=0
+id=0E:5F:66:56:A3:BA
+md=Home Bridge; $(id) `id` 'sq' "dq" | & * ? \ x=y
+pv=1.1
+s#=1
+sf=1
+ci=2
+sh=3E6uBw==
