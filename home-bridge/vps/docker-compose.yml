@@ -14,6 +14,8 @@ services:
       - ./homebridge-data:/homebridge
 
   record-exporter:
+    # The exporter has no SIGTERM handler; tini forwards it and reaps.
+    init: true
     build:
       context: ..
       dockerfile: exporter/Dockerfile
