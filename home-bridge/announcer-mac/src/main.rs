@@ -85,7 +85,8 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 fn fetch(source: &str) -> Result<String, String> {
     if source.starts_with("http://") || source.starts_with("https://") {
         let out = Command::new("curl")
-            .args(["-fsS", "--max-time", CURL_MAX_TIME_SECS, source])
+            // Ignore user curl settings that could disable certificate checks or follow redirects.
+            .args(["-q", "-fsS", "--max-time", CURL_MAX_TIME_SECS, source])
             .stdin(Stdio::null())
             .stderr(Stdio::inherit())
             .output()

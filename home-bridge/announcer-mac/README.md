@@ -26,14 +26,14 @@ This puts `announcer-mac` in `~/.cargo/bin`. On this Mac, cargo is at `/opt/home
 announcer-mac SOURCE [--once] [--dry-run] [--interval SECONDS]
 ```
 
-- `SOURCE`: an `http://` or `https://` URL, or a local file path.
+- `SOURCE`: the Caddy HTTPS URL for deployment. Local files and HTTP are also accepted for testing.
 - `--interval SECONDS`: poll period, default 60.
 - `--once`: fetch once, announce, and stay running until stopped. No polling.
 - `--dry-run`: print the `dns-sd` argv, one argument per line, then exit. Never starts `dns-sd`.
 
 ```
-announcer-mac http://VPS_HOST:8090/bridge-record.json --dry-run
-announcer-mac http://VPS_HOST:8090/bridge-record.json
+announcer-mac https://homebridge.example.com/bridge-record.json --dry-run
+announcer-mac https://homebridge.example.com/bridge-record.json
 ```
 
 `dns-sd -P` takes one IP. If the record lists several addresses, the first is used and a warning is logged.
@@ -55,7 +55,7 @@ A bare `kill <pid>` of only the announcer **orphans `dns-sd`**, which keeps adve
 ```
 cp home-bridge/announcer-mac/com.example.homebridge-announcer.plist.example \
    ~/Library/LaunchAgents/com.example.homebridge-announcer.plist
-# edit YOUR_USER and VPS_HOST
+# edit YOUR_USER and homebridge.example.com
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.homebridge-announcer.plist
 launchctl print gui/$(id -u)/com.example.homebridge-announcer | head   # check it is running
 tail -f ~/Library/Logs/homebridge-announcer.log

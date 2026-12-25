@@ -46,11 +46,13 @@ Secrets live only in `sdkconfig`, which is gitignored. `sdkconfig.defaults` hold
 
 ```bash
 idf.py set-target esp32p4
-idf.py menuconfig      # P4 announcer -> Wi-Fi SSID, Wi-Fi password, Bridge record URL
+idf.py menuconfig      # P4 announcer -> Wi-Fi SSID, Wi-Fi password, Bridge record HTTPS URL
 idf.py build
 ```
 
-The record URL is the VPS record server, for example `http://<vps>:8090/bridge-record.json`.
+Use the direct Caddy URL, for example `https://homebridge.example.com/bridge-record.json`. The P4 requires HTTPS and a matching hostname, rejects redirects and uses the ESP-IDF root certificate bundle. For an existing sdkconfig, enable `CONFIG_MBEDTLS_HAVE_TIME_DATE` in menuconfig to check certificate validity dates.
+
+After Wi-Fi connects, the P4 waits for the first time sync from `pool.ntp.org`. If the log repeats the time warning, check DNS and outbound UDP 123. The first announcement waits until the clock is set and a valid record arrives. Later failed fetches leave the current announcement active until reboot.
 
 ## Check
 
@@ -84,4 +86,4 @@ Only the P4's flash is written. The C6 is never flashed.
 
 - **Factory C6 firmware compatibility.** The host stack is esp_hosted 2.13.1. The factory C6 version is unknown until the first boot log. A major or minor mismatch may cause RPC timeouts. The fix would be a different host version, not touching the C6.
 - **Firmware build is verified only in CI.** It has not run on hardware yet.
-- `record.c` matches `validate_record.py` on every contract example. In a few edge cases it is stricter: a trailing newline in a value, integer addresses, `"schema_version": true`, and duplicate keys. It can't tell `51826.0` from `51826`.
+- `record.c` and the Rust validator share the same example records. It can't tell `51826.0` from `51826`.

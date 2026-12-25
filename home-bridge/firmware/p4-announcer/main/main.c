@@ -2,11 +2,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_crt_bundle.h"
 #include "esp_event.h"
 #include "esp_hosted.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_sntp.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -15,6 +17,10 @@
 #include "nvs_flash.h"
 
 #include "record.h"
+
+#if !CONFIG_MBEDTLS_HAVE_TIME_DATE
+#error "Enable certificate date checks (CONFIG_MBEDTLS_HAVE_TIME_DATE) in sdkconfig"
+#endif
 
 #define GOT_IP_BIT BIT0
 #define MAX_RECORD_BYTES 8192
@@ -82,6 +88,8 @@ static char *fetch_record(size_t *out_len)
     esp_http_client_config_t cfg = {
         .url = CONFIG_ANNOUNCER_RECORD_URL,
         .timeout_ms = 10000,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .disable_auto_redirect = true,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) {
@@ -228,8 +236,8 @@ static void poll_once(void)
 
 void app_main(void)
 {
-    if (!CONFIG_ANNOUNCER_WIFI_SSID[0] || !CONFIG_ANNOUNCER_RECORD_URL[0]) {
-        ESP_LOGE(TAG, "Set the Wi-Fi SSID and record URL in menuconfig (P4 announcer)");
+    if (!CONFIG_ANNOUNCER_WIFI_SSID[0] || strncmp(CONFIG_ANNOUNCER_RECORD_URL, "https://", 8) != 0) {
+        ESP_LOGE(TAG, "Set the Wi-Fi SSID and HTTPS record URL in menuconfig (P4 announcer)");
         return;
     }
     esp_err_t err = nvs_flash_init();
@@ -243,6 +251,14 @@ void app_main(void)
     wifi_start();
     ESP_ERROR_CHECK(mdns_init());
     ESP_ERROR_CHECK(mdns_hostname_set(CONFIG_ANNOUNCER_HOSTNAME));
+
+    // A cold boot has no reliable wall clock for certificate validity checks.
+    xEventGroupWaitBits(s_events, GOT_IP_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
+    esp_sntp_config_t time_cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    ESP_ERROR_CHECK(esp_netif_sntp_init(&time_cfg));
+    while (esp_netif_sntp_sync_wait(pdMS_TO_TICKS(15000)) != ESP_OK) {
+        ESP_LOGW(TAG, "Waiting for network time before the first HTTPS request");
+    }
 
     for (;;) {
         xEventGroupWaitBits(s_events, GOT_IP_BIT, pdFALSE, pdTRUE, portMAX_DELAY);

@@ -1,6 +1,10 @@
 # home-bridge
 
-Control every smart device from Apple Home with nothing running on the Mac. Homebridge runs on a VPS. The ESP32-P4 board stays on at home and announces the bridge on the local network, because Apple Home finds bridges through mDNS and mDNS does not cross the internet.
+Homebridge runs on the VPS. The board stays on the home Wi-Fi so Apple Home can discover that remote bridge. The Mac can fill in for the board during setup.
+
+**Discovery.** Every 30 seconds the Rust exporter checks Homebridge’s files and writes a small JSON record when anything changes. The P4 fetches it from Caddy over HTTPS every minute and advertises the bridge on the home LAN using mDNS. The C6 supplies Wi-Fi.
+
+**Control.** The iPhone or home hub connects directly to Homebridge on TCP 51826. Each device needs a compatible plugin that can reach it from the VPS. A device accessible only over local Bluetooth or LAN needs another solution. No device plugins are configured here.
 
 ```mermaid
 flowchart LR
@@ -11,15 +15,15 @@ flowchart LR
     P4 --- C6
   end
   P4 -. "mDNS: _hap._tcp at hostname.local -> VPS IP" .-> Phone
-  Phone -- "HomeKit (HAP over TCP)" --> HB
+  Phone -- "HomeKit TCP 51826" --> HB
   subgraph VPS
     HB[Homebridge + plugins]
     EX[Record exporter]
-    SRV["Record server :8090"]
-    HB -. storage .-> EX --> SRV
+    SRV["Existing Caddy"]
+    HB -. storage .-> EX -- "bridge-record.json" --> SRV
   end
-  P4 -- "GET /bridge-record.json" --> SRV
-  HB --> Clouds[Device clouds: Govee, Tuya/Gosund, Roborock]
+  P4 -- "HTTPS 443" --> SRV
+  HB --> Clouds[Device APIs via plugins, added later]
 ```
 
 The technique comes from [TheRealMaN/mdns-announcer-public](https://github.com/TheRealMaN/mdns-announcer-public). That repo has no license, so it is a reference only and no code is copied.
@@ -30,16 +34,16 @@ The technique comes from [TheRealMaN/mdns-announcer-public](https://github.com/T
 |---|---|
 | [`contracts/`](contracts/) | Defines the bridge record format and provides the shared Rust validator |
 | [`exporter/`](exporter/) | Reads Homebridge storage and writes the record in Rust |
-| [`vps/`](vps/) | Runs Homebridge, the exporter and the record server with Docker Compose |
+| [`vps/`](vps/) | Runs Homebridge and the exporter in Compose and includes a route for the existing Caddy service |
 | [`announcer-mac/`](announcer-mac/) | Uses Rust and `dns-sd` to test discovery from a Mac |
 | [`firmware/p4-announcer/`](firmware/p4-announcer/) | Runs the ESP-IDF announcer in C on the P4 using the C6 for Wi-Fi |
 
 ## Order of bring-up
 
-1. Deploy `vps/` (needs explicit go-ahead).
-2. Run `announcer-mac/` on the Mac, pair in Apple Home and toggle a device.
-3. Add device plugins, one PR per brand.
-4. Back up the P4's flash, then flash `firmware/p4-announcer/` (needs explicit go-ahead).
+1. Configure DNS, Caddy and firewall rules, then deploy [the VPS stack](vps/) with explicit approval.
+2. Run [the Mac announcer](announcer-mac/) and test discovery and pairing in Apple Home.
+3. Configure one compatible device plugin and test a real command before adding more.
+4. With explicit approval, back up the P4, stop the Mac announcer and flash [the P4](firmware/p4-announcer/). Verify control with the Mac asleep.
 5. Add a health check and backups.
 
 ## Known risks

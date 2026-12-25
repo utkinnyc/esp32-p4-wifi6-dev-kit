@@ -32,7 +32,7 @@ The Rust workspace at `home-bridge/` contains `contracts`, `exporter` and `annou
 ## Interfaces between workstreams
 
 - **Exporter** reads Homebridge's storage directory (`config.json` and `persist/AccessoryInfo.*.json`) and writes one bridge record, atomically (write a temp file, then rename), to the `--output` file. Inputs not present in Homebridge's files come from environment variables: `RECORD_HOSTNAME` (a single DNS label) and `RECORD_ADDRESSES` (comma-separated public IPv4 addresses of the VPS). Command line: `exporter --storage DIR --output FILE [--watch SECONDS]`. It ships as a Docker image built from `exporter/Dockerfile` with build context `home-bridge/`.
-- **VPS** runs Homebridge with a fixed HAP port, builds and runs the exporter image as a sidecar with the Homebridge storage mounted read-only, and serves the record read-only at `GET http://<vps>:8090/bridge-record.json`.
+- **VPS** runs Homebridge with a fixed HAP port, builds and runs the exporter image as a sidecar with the Homebridge storage mounted read-only, and writes to a dedicated host directory. Existing host Caddy serves only `GET https://homebridge.example.com/bridge-record.json` from the home IP. Keep Homebridge storage out of the web root.
 - **Announcers** (Mac binary, P4 firmware) take a `RECORD_URL`, fetch and validate the record, publish `<hostname>.local` → `addresses` plus the `_hap._tcp` service, then poll about every 60 s and re-announce when the record changes. If a fetch fails, keep announcing the last good record.
 
 ## Safety

@@ -1,0 +1,14 @@
+# Import inside a dedicated site with the home IP and the records directory.
+@bridge_record {
+	method GET
+	path /bridge-record.json
+	remote_ip {args[0]}
+}
+handle @bridge_record {
+	root * {args[1]}
+	header Cache-Control "no-store"
+	file_server
+}
+handle {
+	respond 404
+}

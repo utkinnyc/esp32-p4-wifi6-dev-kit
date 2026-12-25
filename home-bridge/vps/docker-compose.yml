@@ -31,16 +31,12 @@ services:
     command: ["--storage", "/homebridge", "--output", "/records/bridge-record.json", "--watch", "30"]
     volumes:
       - ./homebridge-data:/homebridge:ro
-      - records:/records
-
-  record-server:
-    image: nginx:1.30.9-alpine
-    restart: unless-stopped
-    ports:
-      - "8090:8090/tcp"
-    volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - records:/records:ro
-
-volumes:
-  records:
+      - type: bind
+        source: ${RECORD_DIR:-/srv/home-bridge/records}
+        target: /records
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

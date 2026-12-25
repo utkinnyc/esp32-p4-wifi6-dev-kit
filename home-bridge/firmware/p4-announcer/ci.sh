@@ -17,8 +17,17 @@ docker run --rm -v "$repo:/repo:ro" "$IDF_IMAGE" bash -euo pipefail -c '
   cd "$work/home-bridge/firmware/p4-announcer"
   rm -rf build sdkconfig sdkconfig.old managed_components dependencies.lock
 
+  # Build with nonempty examples so optimization retains the HTTPS and Wi-Fi paths.
+  cat >> sdkconfig.defaults <<EOF
+CONFIG_ANNOUNCER_WIFI_SSID="ci-test-only"
+CONFIG_ANNOUNCER_RECORD_URL="https://homebridge.example.com/bridge-record.json"
+EOF
   idf.py set-target esp32p4
   idf.py build
+  for opt in ESP_HTTP_CLIENT_ENABLE_HTTPS MBEDTLS_CERTIFICATE_BUNDLE MBEDTLS_HAVE_TIME_DATE; do
+    grep -qx "CONFIG_${opt}=y" sdkconfig
+  done
+  grep -Fxq "CONFIG_ANNOUNCER_RECORD_URL=\"https://homebridge.example.com/bridge-record.json\"" sdkconfig
   echo "--- resolved components (dependencies.lock)"
   cat dependencies.lock
 

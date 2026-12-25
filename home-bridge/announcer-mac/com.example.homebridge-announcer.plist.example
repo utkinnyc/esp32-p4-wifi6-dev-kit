@@ -8,7 +8,7 @@
   <key>ProgramArguments</key>
   <array>
     <string>/Users/YOUR_USER/.cargo/bin/announcer-mac</string>
-    <string>http://VPS_HOST:8090/bridge-record.json</string>
+    <string>https://homebridge.example.com/bridge-record.json</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

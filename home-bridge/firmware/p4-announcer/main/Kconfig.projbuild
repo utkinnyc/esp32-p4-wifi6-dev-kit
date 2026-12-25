@@ -11,10 +11,10 @@ menu "P4 announcer"
             Leave empty for an open network. Stored in sdkconfig, which is gitignored.
 
     config ANNOUNCER_RECORD_URL
-        string "Bridge record URL"
+        string "Bridge record HTTPS URL"
         default ""
         help
-            For example http://<vps>:8090/bridge-record.json
+            For example https://homebridge.example.com/bridge-record.json
 
     config ANNOUNCER_HOSTNAME
         string "This board's mDNS hostname"
