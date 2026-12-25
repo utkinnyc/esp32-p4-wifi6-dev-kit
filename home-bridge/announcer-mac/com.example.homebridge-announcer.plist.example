@@ -7,19 +7,21 @@
   <string>com.example.homebridge-announcer</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string>
-    <string>/ABSOLUTE/PATH/TO/home-bridge/announcer-mac/announce.sh</string>
+    <string>/Users/YOUR_USER/.cargo/bin/announcer-mac</string>
     <string>http://VPS_HOST:8090/bridge-record.json</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <!-- false (the default) makes launchd kill dns-sd along with the announcer. -->
+  <key>AbandonProcessGroup</key>
+  <false/>
   <key>StandardErrorPath</key>
   <string>/Users/YOUR_USER/Library/Logs/homebridge-announcer.log</string>
   <key>StandardOutPath</key>

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Mac announcer check: shellcheck and layer-1 tests. Runs on stock ubuntu-24.04 (fake dns-sd).
+# Mac announcer check: fmt, clippy, tests (fake dns-sd, so it runs on Linux too), shellcheck.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-shellcheck announce.sh ci.sh tests/run.sh tests/fake-bin/dns-sd
-bash tests/run.sh
+cargo fmt -p announcer-mac --check
+cargo clippy -p announcer-mac --all-targets --locked -- -D warnings
+cargo test -p announcer-mac --locked
+shellcheck ci.sh tests/fake-bin/dns-sd
 echo "announcer-mac: ok"
