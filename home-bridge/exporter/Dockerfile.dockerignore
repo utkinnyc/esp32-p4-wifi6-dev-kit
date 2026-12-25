@@ -1,0 +1,11 @@
+# Allow-list: only what `cargo build -p exporter` needs. This keeps target/,
+# firmware/, vps/homebridge-data and anything else out of the build context.
+*
+!Cargo.toml
+!Cargo.lock
+!contracts/Cargo.toml
+!contracts/src
+!announcer-mac/Cargo.toml
+!announcer-mac/src
+!exporter/Cargo.toml
+!exporter/src

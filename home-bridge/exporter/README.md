@@ -1,19 +1,26 @@
 # exporter
 
-Reads a Homebridge storage directory and writes the bridge record ([contract v1](../contracts/bridge-record.schema.json)). Python 3 stdlib only.
+Reads a Homebridge storage directory and writes the bridge record ([contract v1](../contracts/bridge-record.schema.json)). A Rust binary in the `home-bridge/` workspace.
 
 ```sh
 RECORD_HOSTNAME=homebridge-vps RECORD_ADDRESSES=203.0.113.10 \
-  python3 export_record.py --storage /homebridge --output /records/bridge-record.json [--watch 10]
+  exporter --storage /homebridge --output /records/bridge-record.json [--watch 10]
 ```
 
 - Reads `config.json` (`bridge.name`, `bridge.username`, `bridge.port`, plus `setupID`, `model` and `hap` if set) and `persist/AccessoryInfo.<USERNAME>.json`.
 - `bridge.port` must be fixed; a random port can't be read from disk.
-- Validates with `contracts/validate_record.py`, found in `$CONTRACTS_DIR`, else `../contracts` (which is `/contracts` under the `/app` mount), else `/contracts`.
-- Writes atomically (temp file, then `os.replace`) and only when the content changed.
-- One-shot mode exits 1 on any error. `--watch` logs errors, keeps the last good file and keeps going.
+- Builds a `bridge_record::Record`, checks `validate()`, and writes `to_json()` atomically (temp file in the same directory, then rename, mode 0644), only when the content changed.
+- One-shot mode exits 1 on any error (2 on bad arguments). `--watch` logs errors, keeps the last good file and keeps going.
 
-Tests: `bash ci.sh`. The fixtures use fake keys, and the device and setup IDs from Apple's HomeKitADK setup-hash test.
+Tests: `bash ci.sh` (fmt, clippy, unit and end-to-end tests, then the Docker image; the Docker steps are skipped when Docker is missing outside CI). The fixtures use fake keys, and the device and setup IDs from Apple's HomeKitADK setup-hash test.
+
+## Docker image
+
+`docker build -f exporter/Dockerfile home-bridge`. It builds in `rust:1.100.0-slim-trixie` and runs on `debian:trixie-20261218-slim`, both pinned by digest.
+
+The image runs as **root**. `homebridge/homebridge:2026-12-22` runs Homebridge as root unless `HOMEBRIDGE_RUN_AS_USER` is set, and HAP-NodeJS writes `persist/` files with mode 0600 (`HAPFileStorage.ts`, `FILE_MODE`), so only uid 0 can read them. Root here needs no capabilities, so run it with the storage mounted `:ro`, `read_only: true`, `cap_drop: [ALL]` and `no-new-privileges`, as `ci.sh` does. If Homebridge runs with `HOMEBRIDGE_RUN_AS_USER=1`, its files belong to uid/gid 858 (or `PUID`/`PGID`); then run the exporter with `user: "858:858"` instead.
+
+Use `init: true` in Compose: the binary doesn't handle SIGTERM, and as PID 1 it would otherwise ignore `docker stop` until the timeout.
 
 ## Where each field comes from
 

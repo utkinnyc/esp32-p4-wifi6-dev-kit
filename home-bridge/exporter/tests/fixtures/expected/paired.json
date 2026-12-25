@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "instance_name": "VPS Bridge 1296",
+  "hostname": "homebridge-vps",
+  "addresses": [
+    "203.0.113.10",
+    "198.51.100.7"
+  ],
+  "port": 51827,
+  "txt": {
+    "c#": "12",
+    "ci": "2",
+    "ff": "0",
+    "id": "C8:D8:58:C6:63:F5",
+    "md": "vps-bridge",
+    "pv": "1.1",
+    "s#": "1",
+    "sf": "0",
+    "sh": "712Omw=="
+  }
+}
