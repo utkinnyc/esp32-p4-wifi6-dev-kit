@@ -71,6 +71,7 @@ for f in "$examples"/valid-*.json; do
 done
 check "dry-run warns when the record has several addresses" grep -q 'warning: dns-sd -P takes one IP' "$tmp/valid-paired.err"
 check "dry-run special characters stay one argument per line" \
+  # shellcheck disable=SC2016 # expanded by the inner sh
   sh -c '"$1" "$2" --dry-run 2>/dev/null | cmp -s - "$3"' _ "$announce" "$here/fixtures/special-chars.json" "$here/expected/special-chars.args"
 
 # --- invalid or missing records never start dns-sd
@@ -110,6 +111,7 @@ bg_pids="$bg_pids $!"
 if wait_for 10 test -s "$tmp/port"; then
   url="http://127.0.0.1:$(cat "$tmp/port")"
   check "dry-run over HTTP matches expected" \
+    # shellcheck disable=SC2016 # expanded by the inner sh
     sh -c '"$1" "$2" --dry-run 2>/dev/null | cmp -s - "$3"' _ "$announce" "$url/valid-unpaired.json" "$here/expected/valid-unpaired.args"
   rc=0
   "$announce" "$url/missing.json" --once 2>/dev/null || rc=$?
