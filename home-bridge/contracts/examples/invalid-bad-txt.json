@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "instance_name": "Homebridge A3BA 0694",
+  "hostname": "homebridge.vps",
+  "addresses": ["not-an-ip"],
+  "port": 70000,
+  "txt": {
+    "c#": "0",
+    "ff": "0",
+    "id": "0e:5f:66:56:a3:ba",
+    "md": "homebridge",
+    "pv": "1.1",
+    "s#": "1",
+    "sf": "2",
+    "ci": "2"
+  }
+}

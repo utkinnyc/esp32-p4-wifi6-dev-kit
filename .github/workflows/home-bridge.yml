@@ -1,0 +1,32 @@
+name: home-bridge
+
+on:
+  pull_request:
+    paths: ["home-bridge/**", ".github/workflows/home-bridge.yml"]
+  push:
+    branches: [main]
+    paths: ["home-bridge/**", ".github/workflows/home-bridge.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.workstream }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        workstream: [contracts, vps, exporter, announcer-mac, firmware/p4-announcer]
+    steps:
+      - uses: actions/checkout@v4
+      # Each workstream owns home-bridge/<workstream>/ci.sh; until it lands, the job is a no-op.
+      - name: Run ci.sh
+        run: |
+          script="home-bridge/${{ matrix.workstream }}/ci.sh"
+          if [ -f "$script" ]; then
+            bash "$script"
+          else
+            echo "No $script yet, skipping"
+          fi
