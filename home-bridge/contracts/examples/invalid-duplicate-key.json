@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "schema_version": 1,
+  "instance_name": "Homebridge A3BA 0694",
+  "hostname": "homebridge-vps",
+  "addresses": ["203.0.113.10"],
+  "port": 51826,
+  "txt": {"c#": "4", "ff": "0", "id": "0E:5F:66:56:A3:BA", "md": "homebridge", "pv": "1.1", "s#": "1", "sf": "1", "ci": "2", "sh": "3E6uBw=="}
+}
