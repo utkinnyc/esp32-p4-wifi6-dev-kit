@@ -35,12 +35,13 @@ def errors(record):
     if missing:
         return errs
 
-    if record["schema_version"] != 1:
+    sv = record["schema_version"]
+    if not isinstance(sv, int) or isinstance(sv, bool) or sv != 1:
         errs.append("schema_version must be 1")
     name = record["instance_name"]
     if not isinstance(name, str) or not 1 <= len(name) <= 63:
         errs.append("instance_name must be a string of 1-63 characters")
-    if not isinstance(record["hostname"], str) or not LABEL.match(record["hostname"]):
+    if not isinstance(record["hostname"], str) or not LABEL.fullmatch(record["hostname"]):
         errs.append("hostname must be a single DNS label")
 
     addrs = record["addresses"]
@@ -49,6 +50,8 @@ def errors(record):
     else:
         for a in addrs:
             try:
+                if not isinstance(a, str):
+                    raise TypeError
                 ipaddress.IPv4Address(a)
             except (ipaddress.AddressValueError, TypeError):
                 errs.append(f"not an IPv4 address: {a!r}")
@@ -66,9 +69,17 @@ def errors(record):
     for k, rule in TXT_RULES.items():
         if k not in txt:
             errs.append(f"txt missing key: {k}")
-        elif isinstance(txt[k], str) and not rule.match(txt[k]):
+        elif isinstance(txt[k], str) and not rule.fullmatch(txt[k]):
             errs.append(f"txt[{k}] has invalid value {txt[k]!r}")
     return errs
+
+
+def _no_duplicates(pairs):
+    keys = [k for k, _ in pairs]
+    dupes = {k for k in keys if keys.count(k) > 1}
+    if dupes:
+        raise ValueError(f"duplicate keys: {sorted(dupes)}")
+    return dict(pairs)
 
 
 def main(paths):
@@ -79,8 +90,8 @@ def main(paths):
     for path in paths:
         try:
             with open(path, encoding="utf-8") as f:
-                errs = errors(json.load(f))
-        except (OSError, json.JSONDecodeError) as e:
+                errs = errors(json.load(f, object_pairs_hook=_no_duplicates))
+        except (OSError, ValueError) as e:
             errs = [str(e)]
         for e in errs:
             print(f"{path}: {e}", file=sys.stderr)
