@@ -1,0 +1,31 @@
+name: Govee RAM test
+
+on:
+  pull_request:
+    paths: ["govee-ram/**", ".github/workflows/govee-ram.yml"]
+  push:
+    branches: [main]
+    paths: ["govee-ram/**", ".github/workflows/govee-ram.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both modes and check RAM addresses without hardware
+        run: |
+          docker run --rm -e IDF_TARGET=esp32p4 -v "$PWD/govee-ram:/src:ro" espressif/idf:v5.5.7 bash -euo pipefail -c '
+            work=$(mktemp -d)
+            cp -R /src/. "$work/"
+            cd "$work"
+            cp main/targets.h.example main/targets.h
+            idf.py build
+            python test/run_ram.py --check-only
+            echo "#define CHECK_SAME_POWER" >> main/targets.h
+            idf.py build
+            python test/run_ram.py --check-only
+          '

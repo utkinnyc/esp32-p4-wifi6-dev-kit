@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(govee_ram)
+idf_component_get_property(hosted espressif__esp_hosted COMPONENT_LIB)
+target_compile_definitions(${hosted} PRIVATE LOG_LOCAL_LEVEL=ESP_LOG_INFO)
