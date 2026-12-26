@@ -9,6 +9,9 @@
 #if CONFIG_BT_NIMBLE_NVS_PERSIST
 #error "Persistent bonding is disabled for the lamp service"
 #endif
+#if !CONFIG_MBEDTLS_HARDWARE_AES
+#error "The Rust adapter requires ESP-IDF hardware AES"
+#endif
 #include <stdatomic.h>
 #if CONFIG_APP_BUILD_TYPE_APP_2NDBOOT
 #include "esp_ota_ops.h"
@@ -17,6 +20,7 @@
 #include "esp_hosted.h"
 #include <stdio.h>
 #include "esp_system.h"
+#include "aes/esp_aes.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -26,6 +30,9 @@
 #include "host/util/util.h"
 #include "adapter.h"
 #include "targets.h"
+
+_Static_assert(sizeof(esp_aes_context) == 34 && _Alignof(esp_aes_context) == 1,
+               "ESP-IDF AES context changed. Regenerate main/esp_crypto.rs and review its layout");
 
 #define REPORT(fmt, ...) printf("lamp-test: " fmt "\n", ##__VA_ARGS__)
 #define UUID(suffix)                                                                                     \
