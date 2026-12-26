@@ -1,4 +1,4 @@
 // Replace these synthetic suffixes with the last four characters of each lamp's BLE name.
-#define LAMP_TARGETS {.suffix="A1B2"}, {.suffix="C3D4"}
+#define LAMP_TARGETS {.suffix="A1B2"}, {.suffix="C3D4"}, {.suffix="E5F6"}, {.suffix="7890"}
 // Uncomment to send a same-power command and read it back after each successful query.
 // #define CHECK_SAME_POWER

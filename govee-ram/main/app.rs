@@ -37,6 +37,86 @@ fn probe(lamp: &mut impl Lamp, check_command: bool) -> Option<()> {
     Some(())
 }
 
+enum Open {
+    Ready,
+    Full,
+    Failed,
+}
+
+trait Link: Lamp {
+    fn connected(&self) -> bool;
+    fn found(&self) -> bool;
+    fn open(&mut self) -> Open;
+    fn close(&mut self) -> bool;
+    fn retry_delay(&self) {}
+}
+
+#[derive(Default)]
+struct Pool {
+    limit: Option<usize>,
+    next: usize,
+}
+
+impl Pool {
+    fn make_room(&mut self, links: &mut [impl Link], read: &[bool]) -> Option<()> {
+        for _ in 0..links.len() {
+            let i = self.next;
+            self.next = (i + 1) % links.len();
+            if read[i] && links[i].connected() {
+                return links[i].close().then_some(());
+            }
+        }
+        Some(())
+    }
+
+    fn poll(&mut self, links: &mut [impl Link], check_command: bool) -> Option<u32> {
+        // Refresh existing sessions before lending their slots to waiting lamps.
+        let mut read = [false; 4];
+        for (i, link) in links.iter_mut().enumerate() {
+            if link.connected() {
+                if let Some(on) = power(link) {
+                    link.report(on);
+                    read[i] = true;
+                } else if !link.close() {
+                    return None;
+                }
+            }
+        }
+        for i in 0..links.len() {
+            if read[i] || !links[i].found() {
+                continue;
+            }
+            if self.limit == Some(active(links)) {
+                self.make_room(links, &read)?;
+            }
+            let mut result = links[i].open();
+            if matches!(result, Open::Full) && active(links) > 0 {
+                self.limit = Some(active(links));
+                self.make_room(links, &read)?;
+                result = links[i].open();
+            }
+            // A failed connection or subscription can be retried before any command.
+            if matches!(result, Open::Failed) {
+                if !links[i].close() {
+                    return None;
+                }
+                links[i].retry_delay();
+                result = links[i].open();
+            }
+            if matches!(result, Open::Ready) && probe(&mut links[i], check_command).is_some() {
+                read[i] = true;
+            } else if !links[i].close() {
+                return None;
+            }
+        }
+        Some(read.iter().filter(|&&ok| ok).count() as u32)
+    }
+}
+
+fn active(links: &[impl Link]) -> usize {
+    links.iter().filter(|link| link.connected()).count()
+}
+
 #[cfg(not(test))]
 mod board {
     use super::*;
@@ -45,17 +125,18 @@ mod board {
     type Frame = [u8; 20];
 
     unsafe extern "C" {
-        fn ble_start_scan() -> bool;
+        fn ble_scan(initial: bool) -> bool;
         fn ble_found(index: u32) -> bool;
-        fn ble_open(index: u32) -> bool;
-        fn ble_can_retry() -> bool;
-        fn ble_subscribe() -> bool;
-        fn ble_close() -> bool;
-        fn ble_send(frame: *const Frame) -> bool;
-        fn ble_recv(frame: *mut Frame, timeout_ms: u32) -> bool;
+        fn ble_open(index: u32) -> i32;
+        fn ble_connected(index: u32) -> bool;
+        fn ble_subscribe(index: u32) -> bool;
+        fn ble_close(index: u32) -> bool;
+        fn ble_send(index: u32, frame: *const Frame) -> bool;
+        fn ble_recv(index: u32, frame: *mut Frame, timeout_ms: u32) -> bool;
         fn probe_time_ms() -> u32;
         fn report_power(index: u32, on: bool);
-        fn report_result(index: u32, success: bool);
+        fn report_round(reads: u32, connected: u32, total: u32);
+        fn pause_ms(ms: u32);
         fn abort() -> !;
 
         static lamp_initial_key: Key;
@@ -87,7 +168,7 @@ mod board {
                     Request::Read => (0xaa, 1, 2200, lamp_query(&self.key, &mut wire)),
                     Request::Set(on) => (0x33, 1, 2200, lamp_power(&self.key, on, &mut wire)),
                 };
-                if !encoded || !ble_send(&wire) {
+                if !encoded || !ble_send(self.index, &wire) {
                     return None;
                 }
                 let key = if op == 0xe7 {
@@ -99,7 +180,7 @@ mod board {
                 let mut reply = [0; 20];
                 loop {
                     let elapsed = probe_time_ms().wrapping_sub(started);
-                    if elapsed >= timeout || !ble_recv(&mut wire, timeout - elapsed) {
+                    if elapsed >= timeout || !ble_recv(self.index, &mut wire, timeout - elapsed) {
                         return None;
                     }
                     if !lamp_decode(key, &wire, &mut reply) || reply[..2] != [op, sub] {
@@ -114,40 +195,71 @@ mod board {
         }
     }
 
-    #[unsafe(no_mangle)]
-    pub extern "C" fn run_lamps(count: u32, check_command: bool) -> u32 {
-        let mut passed = 0;
-        // SAFETY: Called once by app_main with the target array length. Only this task
-        // initiates connections. Finish each disconnect before opening the next lamp.
-        unsafe {
-            if !ble_start_scan() {
-                return 0;
-            }
-            for index in 0..count {
-                if !ble_found(index) {
-                    continue;
+    // SAFETY: The main task owns the sessions. Indices are bounded by the
+    // static C target array, and no C operation retains a Rust pointer.
+    impl Link for Session {
+        fn connected(&self) -> bool {
+            unsafe { ble_connected(self.index) }
+        }
+        fn found(&self) -> bool {
+            unsafe { ble_found(self.index) }
+        }
+        fn open(&mut self) -> Open {
+            self.key.fill(0);
+            unsafe {
+                match ble_open(self.index) {
+                    1 => Open::Full,
+                    0 if ble_subscribe(self.index) => Open::Ready,
+                    _ => Open::Failed,
                 }
-                if !ble_open(index) {
-                    if !ble_can_retry() {
-                        break;
-                    }
-                    if !ble_open(index) {
-                        continue;
-                    }
-                }
-                let mut lamp = Session {
-                    index,
-                    key: [0; 16],
-                };
-                let ok = ble_subscribe() && probe(&mut lamp, check_command).is_some();
-                report_result(index, ok);
-                if !ble_close() {
-                    break;
-                }
-                passed += u32::from(ok);
             }
         }
-        passed
+        fn retry_delay(&self) {
+            unsafe { pause_ms(300) }
+        }
+        fn close(&mut self) -> bool {
+            unsafe { ble_close(self.index) }
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn run_lamps(count: u32, continuous: bool, check_command: bool) -> u32 {
+        let mut sessions: [Session; 4] = core::array::from_fn(|i| Session {
+            index: i as u32,
+            key: [0; 16],
+        });
+        let links = &mut sessions[..count as usize];
+        let mut pool = Pool::default();
+        let mut initial = true;
+        let mut rounds = 0;
+        loop {
+            // SAFETY: Only this task scans, connects or disconnects.
+            unsafe {
+                if active(links) < links.len() && !ble_scan(initial) {
+                    return 0;
+                }
+                initial = false;
+                let Some(read) = pool.poll(links, check_command) else {
+                    return 0;
+                };
+                report_round(read, active(links) as u32, count);
+                if !continuous {
+                    rounds += 1;
+                    if rounds == 4 {
+                        for link in links.iter() {
+                            if !ble_close(link.index) {
+                                return 0;
+                            }
+                        }
+                        return read;
+                    }
+                    if rounds == 2 && active(links) == links.len() && !ble_close(0) {
+                        return 0;
+                    }
+                }
+                pause_ms(2000);
+            }
+        }
     }
 
     #[panic_handler]
@@ -165,6 +277,12 @@ mod tests {
     struct Fake {
         responses: VecDeque<Option<u8>>,
         writes: Vec<bool>,
+        found: bool,
+        connected: bool,
+        opens: usize,
+        stuck: bool,
+        full_once: bool,
+        failures: usize,
     }
     impl Lamp for Fake {
         fn report(&self, _: bool) {}
@@ -179,6 +297,12 @@ mod tests {
         Fake {
             responses: responses.iter().copied().collect(),
             writes: vec![],
+            found: true,
+            connected: false,
+            opens: 0,
+            stuck: false,
+            full_once: false,
+            failures: 0,
         }
     }
 
@@ -212,5 +336,96 @@ mod tests {
             assert!(probe(&mut lamp, true).is_none());
             assert_eq!(lamp.writes, [true]);
         }
+    }
+
+    impl Link for Fake {
+        fn connected(&self) -> bool {
+            self.connected
+        }
+        fn found(&self) -> bool {
+            self.found
+        }
+        fn open(&mut self) -> Open {
+            self.opens += 1;
+            if std::mem::take(&mut self.full_once) {
+                return Open::Full;
+            }
+            if self.failures > 0 {
+                self.failures -= 1;
+                return Open::Failed;
+            }
+            if !self.found {
+                return Open::Failed;
+            }
+            self.connected = true;
+            Open::Ready
+        }
+        fn close(&mut self) -> bool {
+            self.connected = self.stuck;
+            !self.stuck
+        }
+    }
+
+    #[test]
+    fn four_sessions_keep_their_own_state_and_only_reopen_the_dropped_link() {
+        let mut lamps: [Fake; 4] =
+            std::array::from_fn(|_| fake(&[Some(1), None, Some(1), Some(0)]));
+        assert_eq!(Pool::default().poll(&mut lamps, false), Some(4));
+        lamps[1].connected = false;
+        lamps[1].responses.extend([None, Some(0)]);
+        assert_eq!(Pool::default().poll(&mut lamps, false), Some(4));
+        assert!(
+            lamps
+                .iter()
+                .all(|l| l.writes.is_empty() && l.responses.is_empty())
+        );
+        assert_eq!(lamps.map(|l| l.opens), [1, 2, 1, 1]);
+    }
+
+    #[test]
+    fn missing_lamp_and_bad_reply_do_not_block_a_healthy_lamp() {
+        let mut lamps = [
+            fake(&[]),
+            fake(&[None]),
+            fake(&[Some(1), None, Some(1), Some(0)]),
+        ];
+        lamps[0].found = false;
+        assert_eq!(Pool::default().poll(&mut lamps, false), Some(1));
+        assert_eq!(lamps[0].opens, 0);
+        lamps[1].responses.extend([Some(1), None, Some(0)]);
+        assert_eq!(Pool::default().poll(&mut lamps, false), Some(2));
+        assert_eq!(lamps[2].opens, 1);
+    }
+
+    #[test]
+    fn unresolved_disconnect_stops_before_reusing_the_context() {
+        let mut lamps = [fake(&[None])];
+        lamps[0].connected = true;
+        lamps[0].stuck = true;
+        assert_eq!(Pool::default().poll(&mut lamps, false), None);
+    }
+
+    #[test]
+    fn controller_limit_rotates_only_after_a_read_and_never_starves_lamp_four() {
+        let mut lamps: [Fake; 4] = std::array::from_fn(|_| fake(&[Some(1); 12]));
+        lamps[3].full_once = true;
+        let mut pool = Pool::default();
+        for victim in 0..4 {
+            assert_eq!(pool.poll(&mut lamps, false), Some(4));
+            assert_eq!(active(&lamps), 3);
+            assert!(!lamps[victim].connected);
+            assert_eq!(pool.limit, Some(3));
+        }
+        assert!(lamps.iter().all(|l| l.writes.is_empty()));
+    }
+
+    #[test]
+    fn retries_setup_once_without_replaying_commands() {
+        let mut lamps = [fake(&[Some(1), None, Some(0), Some(1), Some(0)]), fake(&[])];
+        lamps[0].failures = 1;
+        lamps[1].failures = 5;
+        assert_eq!(Pool::default().poll(&mut lamps, true), Some(1));
+        assert_eq!(lamps[0].writes, [false]);
+        assert_eq!(lamps.map(|l| l.opens), [2, 2]);
     }
 }

@@ -1,51 +1,57 @@
-# H6076 Bluetooth test in P4 RAM
+# Govee H6076 Bluetooth monitor
 
-A temporary test of the direct link from the ESP32-P4 to Govee H6076 lamps through the on-board C6. The Mac supplies the image over USB and displays logs. The board scans, connects, negotiates the lamp session and reads power. No Wi-Fi credentials, VPS or Homebridge are involved. This test does not implement Apple Home pairing.
+The ESP32-P4 runs a Rust service that reads lamp power through the factory ESP32-C6 over SDIO. The lamp list is compiled in. No network credentials, laptop service, Matter stack or cloud service are required. This is the Bluetooth layer. It does not yet expose accessories in Apple Home.
 
-## Rust and ESP-IDF
+## Connection management
 
-[`main/app.rs`](main/app.rs) runs the scan and connection sequence, negotiates each lamp session, checks replies and verifies power. ESP-IDF provides the runtime. [The C adapter](main/main.c) handles NimBLE callbacks, queues and the SDIO connection to the C6. [The existing packet codec](main/lamp_frame.c) continues to use Mbed TLS. Rust builds as a small `no_std` library using the installed RISC-V target. No external Rust crates are required.
+[The Rust application](main/app.rs) keeps a session key per lamp. [The ESP-IDF adapter](main/main.c) routes notifications and discovery results through separate queues per connection. Scanning ignores unknown lamps and rejects ambiguous suffixes. Setup runs serially, and healthy sessions can stay connected during other reads.
 
-## Run on the Waveshare P4 v3.1
+The P4 allows four connections. The factory C6 on the test board returned HCI connection limit exceeded (0x09) after three. When that happens, the service remembers the limit and releases a lamp it has already read to make room for the next one. It rotates which lamp gives up its slot. Each round reports two separate counts. For example, `read 4/4, active 3` means all four lamps responded during the round and three links remain open.
 
-Use ESP-IDF v5.5.7 with the ESP32-P4 tools and its pinned esptool 4.x Python environment. Plug into the USB-to-UART port. Close the Govee app so the lamps can accept Bluetooth connections.
+The service waits two seconds between rounds, scans again for missing lamps and retries failed connection setup once. An unreachable lamp can delay a round while operations time out. A lamp held by another Bluetooth client may be unavailable. Close the Govee app during testing.
 
-1. Copy `main/targets.h.example` to `main/targets.h` and replace the example suffixes with the last four characters of each configured lamp name. The test ignores unknown names and skips ambiguous suffixes. The local header stays out of Git.
-2. For a command test, enable `CHECK_SAME_POWER` in that header. This sends each lamp the same power state it just reported, then verifies the acknowledgement and a new readback. Avoid controlling the lamps elsewhere during this test.
-3. From this directory with the IDF environment active, run the commands below. Substitute the UART device path.
+## Build and test in RAM
+
+Use ESP-IDF v5.5.7 with the ESP32-P4 toolchain and its pinned esptool 4.x environment. Source the IDF export script so ESP_IDF_VERSION is `5.5`, which selects the Wi-Fi Remote component's matching Kconfig. Run these commands in this directory.
+
+1. Copy `main/targets.h.example` to `main/targets.h` on first setup. Supply one to four unique four-character suffixes from the Bluetooth names. Keep the local header out of Git.
+2. Use a fresh sdkconfig when switching from the earlier one-connection build. Preserve any local overrides first.
+3. Plug the P4 v3.1 into its USB-to-UART port and substitute the serial device below.
 
 ```sh
 rustup target add riscv32imafc-unknown-none-elf
 idf.py set-target esp32p4
 idf.py build
+python test/run_ram.py --check-only
 python test/run_ram.py /dev/cu.YOUR_PORT
 ```
 
-Use only the RAM runner. Ignore the flash commands printed by the generic IDF build. The runner checks the RAM build setting, image addresses and chip revision, loads through the ROM serial interface and resets the board when finished. No P4 NVS storage or C6 firmware update is requested. The program runs once and disappears on reset.
+The runner checks the RAM image addresses and chip revision, loads through the ROM serial interface, then resets to the installed firmware. The default test reads power over four rounds. If all lamps are simultaneously connected after round two, it releases one link to exercise reconnection. The final DONE count covers the last round. Check earlier round logs for intermittent failures.
 
-The final count includes only lamps that completed all enabled checks. If the test reports zero, verify the C6 firmware supports Bluetooth over ESP-Hosted, check the role list and retry with other Bluetooth clients disconnected.
+The optional `CHECK_SAME_POWER` definition enables the existing RAM-only command test. On each newly negotiated session it sends the previously read power state, checks the reply and reads again. Leave it disabled for read-only tests. A concurrent control change could be overwritten in command mode.
 
-## Power and reboot
+## Continuous build for wall power
 
-The USB-to-UART connector can supply power from a USB wall adapter. A reset boots the program already in flash. The RAM runner executes once and resets the P4, so moving the board to wall power boots the existing factory program. An always-on controller needs a persistent application with a service loop and reconnection logic. Apple Home support also needs networking and persistent pairing data.
+This separate profile starts the read-only loop at boot and requires no serial input. It restarts the P4 after a fatal host failure or unresolved teardown. On a pending OTA boot, a successful first radio scan confirms the firmware even if no lamps are nearby.
+
+```sh
+idf.py -B build-wall -D SDKCONFIG="$PWD/build-wall/sdkconfig" \
+  -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.wall" build
+python test/check_wall.py
+```
+
+The output is `build-wall/govee_ram.bin`. The directory distinguishes it from the temporary RAM image. Run `python test/check_wall.py --backup /path/to/factory.bin` to compare the proposed layout with a local 16 MiB dump offline. Keep dumps and generated images private.
+
+**Build only.** The saved factory layout has a single application. The [proposed partition table](partitions.wall.csv) keeps the factory image at its original offset, reduces its allocation from 9 MiB to 5 MiB, and uses the blank 4 MiB for two application slots. It preserves the factory filesystem and reserves separate settings space. Existing flash is unchanged by these builds.
+
+Do not use generic IDF flash instructions. They would normally select the factory application, so the project blocks the default flash targets and clears their image lists. A separately authorized installation still needs a current verified backup, a compatible rollback bootloader, the reviewed table, application placement in an OTA slot and explicit boot selection. Empty OTA metadata selects the factory app. Cold boot, recovery and rollback must be tested on hardware before relying on wall power.
 
 ## Offline checks
 
-Run the Rust application tests on the host without a board or lamp.
-
 ```sh
-rustc --edition 2024 --test main/app.rs -o /tmp/lamp-tests
+rustfmt --edition 2024 --check main/app.rs
+rustc --edition 2024 -D warnings --test main/app.rs -o /tmp/lamp-tests
 /tmp/lamp-tests
 ```
 
-Run `python test/run_ram.py --check-only` after building to validate the image addresses without opening a serial port. GitHub Actions builds both the query-only and same-power versions with synthetic lamp IDs and checks both images. The private lamp list and reference package stay local.
-
-With `IDF_PATH` set and a Python environment containing the existing private `govee_h6076` package, run `python test/check_frames.py`. It compiles the C packet code against ESP-IDF's Mbed TLS sources and compares emitted and received frames to the reference implementation.
-
-## Hardware result
-
-The Rust application ran in read-only mode from P4 RAM, connected to all four configured lamps and read each power state. A connection dropped before the fourth read and the single retry succeeded. The Rust command mode has only been tested offline.
-
-Two complete runs of the original C application on the connected P4 v3.1 found all four configured H6076 lamps. Each lamp reported on, acknowledged a same-state power command and reported on again. The test did not change brightness or color. One early connection dropped before a command. The runner now retries connection establishment once in the firmware.
-
-The factory C6 advertised BLE HCI over SDIO. Its version was unavailable (logged as 0.0.0) and explicit version and Bluetooth initialization RPCs timed out. The controller was already running, so the working path starts NimBLE directly after connecting the SDIO transport. This result covers BLE only. Concurrent Wi-Fi, Apple Home commissioning and persistence are separate tests.
+CI uses synthetic lamp IDs to build both RAM modes and the continuous profile. With IDF_PATH set and the existing private govee_h6076 package available, `python test/check_frames.py` also compares the C packet codec with the local reference.

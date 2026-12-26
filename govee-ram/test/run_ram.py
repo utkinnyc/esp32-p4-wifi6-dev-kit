@@ -42,7 +42,7 @@ def main():
         port = target._port
         port.baudrate = 115200
         port.timeout = 0.5
-        until = time.monotonic() + 90
+        until = time.monotonic() + 180
         while time.monotonic() < until:
             line = port.readline().decode(errors="replace").strip()
             if not line:

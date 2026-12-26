@@ -1,0 +1,11 @@
+# Proposed P4 v3.1 layout. Preserve the original factory image and storage offsets.
+# Name,     Type, SubType, Offset,   Size
+nvsfactory, data, nvs,     0x9000,   200K
+nvs,        data, nvs,     0x3b000,  840K
+otadata,    data, ota,     0x10d000, 8K
+phy_init,   data, phy,     0x10f000, 4K
+factory,    app,  factory, 0x110000, 5M
+ota_0,      app,  ota_0,   0x610000, 2M
+ota_1,      app,  ota_1,   0x810000, 2M
+storage,    data, spiffs,  0xa10000, 5M
+home_nvs,   data, nvs,     0xf10000, 128K
