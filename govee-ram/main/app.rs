@@ -1,6 +1,9 @@
 //! The board application. ESP-IDF owns startup, the scheduler and the BLE stack.
 #![cfg_attr(not(test), no_std)]
 
+#[cfg(not(test))]
+mod codec;
+
 #[derive(Clone, Copy)]
 enum Request {
     First,
@@ -121,8 +124,7 @@ fn active(links: &[impl Link]) -> usize {
 mod board {
     use super::*;
 
-    type Key = [u8; 16];
-    type Frame = [u8; 20];
+    use govee_h6076_core::{self as protocol, Frame, Key, PRE_SHARED_KEY};
 
     unsafe extern "C" {
         fn ble_scan(initial: bool) -> bool;
@@ -138,12 +140,6 @@ mod board {
         fn report_round(reads: u32, connected: u32, total: u32);
         fn pause_ms(ms: u32);
         fn abort() -> !;
-
-        static lamp_initial_key: Key;
-        fn lamp_handshake(step: u8, frame: *mut Frame) -> bool;
-        fn lamp_query(key: *const Key, frame: *mut Frame) -> bool;
-        fn lamp_power(key: *const Key, on: bool, frame: *mut Frame) -> bool;
-        fn lamp_decode(key: *const Key, frame: *const Frame, plain: *mut Frame) -> bool;
     }
 
     struct Session {
@@ -158,24 +154,18 @@ mod board {
         }
 
         fn exchange(&mut self, request: Request) -> Option<u8> {
-            let mut wire = [0; 20];
-            // SAFETY: The C codec and queue functions synchronously consume fixed-size
-            // buffers. Neither adapter retains the pointers after returning.
+            let (plain, key, timeout) = match request {
+                Request::First => (codec::handshake(1)?, &PRE_SHARED_KEY, 6000),
+                Request::Confirm => (codec::handshake(2)?, &PRE_SHARED_KEY, 1000),
+                Request::Read => (protocol::keep_alive(), &self.key, 2200),
+                Request::Set(on) => (protocol::power(on), &self.key, 2200),
+            };
+            let mut wire = codec::encode(key, &plain)?;
+            // SAFETY: the queue adapters copy a whole frame without retaining pointers.
             unsafe {
-                let (op, sub, timeout, encoded) = match request {
-                    Request::First => (0xe7, 1, 6000, lamp_handshake(1, &mut wire)),
-                    Request::Confirm => (0xe7, 2, 1000, lamp_handshake(2, &mut wire)),
-                    Request::Read => (0xaa, 1, 2200, lamp_query(&self.key, &mut wire)),
-                    Request::Set(on) => (0x33, 1, 2200, lamp_power(&self.key, on, &mut wire)),
-                };
-                if !encoded || !ble_send(self.index, &wire) {
+                if !ble_send(self.index, &wire) {
                     return None;
                 }
-                let key = if op == 0xe7 {
-                    &lamp_initial_key
-                } else {
-                    &self.key
-                };
                 let started = probe_time_ms();
                 let mut reply = [0; 20];
                 loop {
@@ -183,7 +173,7 @@ mod board {
                     if elapsed >= timeout || !ble_recv(self.index, &mut wire, timeout - elapsed) {
                         return None;
                     }
-                    if !lamp_decode(key, &wire, &mut reply) || reply[..2] != [op, sub] {
+                    if !codec::decode(key, &wire, &mut reply) || reply[..2] != plain[..2] {
                         continue;
                     }
                     if matches!(request, Request::First) {

@@ -21,11 +21,23 @@ static inline void esp_fill_random(void *dst, size_t len) {
 }
 ''')
     library = tmp / 'frames.so'
+    objects = []
+    for source in [main / 'lamp_frame.c', tls / 'library/aes.c', tls / 'library/platform_util.c']:
+        obj = tmp / source.with_suffix('.o').name
+        subprocess.run([
+            'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fPIC', '-c',
+            '-DMBEDTLS_CONFIG_FILE="config.h"', '-I', tmp, '-I', tls / 'include', source, '-o', obj,
+        ], check=True)
+        objects.append(f'-Clink-arg={obj}')
+    core = tmp / 'libgovee_h6076_core.rlib'
+    rustc = ['rustc', '--edition=2024', '-Dwarnings']
     subprocess.run([
-        'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fPIC', '-shared',
-        '-DMBEDTLS_CONFIG_FILE="config.h"', '-I', tmp, '-I', tls / 'include',
-        main / 'lamp_frame.c', tls / 'library/aes.c', tls / 'library/platform_util.c',
-        '-o', library,
+        *rustc, '--crate-type=rlib', '--crate-name=govee_h6076_core',
+        main.parent / 'vendor/govee-h6076-core/src/lib.rs', '-o', core,
+    ], check=True)
+    subprocess.run([
+        *rustc, '--crate-type=cdylib', '--extern', f'govee_h6076_core={core}',
+        Path(__file__).with_suffix('.rs'), *objects, '-o', library,
     ], check=True)
     return c.CDLL(str(library))
 
@@ -39,7 +51,7 @@ def check(lib):
         (lib.lamp_decode, [c.c_char_p, c.c_char_p, buf]),
     ]:
         fn.argtypes = args
-        fn.restype = c.c_bool
+        fn.restype = c.c_bool if fn in (lib.lamp_decode, lib.lamp_handshake) else None
     wire = (c.c_ubyte * 20)()
     plain = (c.c_ubyte * 20)()
     initial = protocol.FrameCipher(protocol.PRE_SHARED_KEY)
@@ -53,10 +65,10 @@ def check(lib):
         assert lib.lamp_decode(protocol.PRE_SHARED_KEY, initial.encrypt(reply), plain)
         assert bytes(plain) == reply
         cipher = protocol.FrameCipher(key)
-        assert lib.lamp_query(key, wire)
+        lib.lamp_query(key, wire)
         assert bytes(wire) == cipher.encrypt(protocol.keep_alive())
         for on in (False, True):
-            assert lib.lamp_power(key, on, wire)
+            lib.lamp_power(key, on, wire)
             assert bytes(wire) == cipher.encrypt(protocol.power(on))
             status = protocol.frame(0xaa, 1, int(on))
             packet = cipher.encrypt(status)

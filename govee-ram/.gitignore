@@ -4,3 +4,4 @@ sdkconfig
 sdkconfig.old
 main/targets.h
 build-wall/
+/target/
