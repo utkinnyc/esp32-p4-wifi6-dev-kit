@@ -11,22 +11,20 @@ from govee_h6076 import protocol
 
 def build(tmp):
     main = Path(__file__).resolve().parents[1] / 'main'
-    tls = Path(os.environ['IDF_PATH']) / 'components/mbedtls/mbedtls'
+    components = Path(os.environ['IDF_PATH']) / 'components'
+    tls = components / 'mbedtls/mbedtls'
     (tmp / 'config.h').write_text('#define MBEDTLS_AES_C\n')
-    # Use repeatable filler to verify the exact bytes in each handshake.
-    (tmp / 'esp_random.h').write_text('''
-#include <stddef.h>
-static inline void esp_fill_random(void *dst, size_t len) {
-    for (size_t i = 0; i < len; ++i) ((unsigned char *)dst)[i] = (unsigned char)i;
-}
-''')
     library = tmp / 'frames.so'
     objects = []
-    for source in [main / 'lamp_frame.c', tls / 'library/aes.c', tls / 'library/platform_util.c']:
+    fake = Path(__file__).with_name('fake_esp_crypto.c')
+    for source in [fake, tls / 'library/aes.c', tls / 'library/platform_util.c']:
         obj = tmp / source.with_suffix('.o').name
         subprocess.run([
             'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fPIC', '-c',
-            '-DMBEDTLS_CONFIG_FILE="config.h"', '-I', tmp, '-I', tls / 'include', source, '-o', obj,
+            '-DMBEDTLS_CONFIG_FILE="config.h"', '-I', tmp, '-I', tls / 'include',
+            '-I', components / 'mbedtls/port/include', '-I', components / 'hal/include',
+            '-I', components / 'esp_common/include', '-I', components / 'esp_hw_support/include',
+            source, '-o', obj,
         ], check=True)
         objects.append(f'-Clink-arg={obj}')
     core = tmp / 'libgovee_h6076_core.rlib'

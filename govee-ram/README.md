@@ -54,7 +54,19 @@ cargo test --workspace --locked --offline
 cargo build --release --locked --offline --target riscv32imafc-unknown-none-elf
 ```
 
-CI builds both RAM modes and the continuous profile using synthetic lamp IDs. With `IDF_PATH` set and the `govee_h6076` Python package installed, `python test/check_frames.py` exercises the Rust session and its mbedTLS adapter against the SDK through the handshake, power query and power command. Use the original Python SDK for an independent reference.
+CI builds both RAM modes and the continuous profile using synthetic lamp IDs. With `IDF_PATH` set and the `govee_h6076` Python package installed, `python test/check_frames.py` exercises the Rust session and [board adapter](main/codec.rs) through the handshake, power query and power command. The [host fixture](test/fake_esp_crypto.c) implements the ESP-IDF calls with deterministic random bytes and software AES from mbedTLS. Only the host test links this fixture. Use the original Python SDK for an independent reference.
+
+## ESP-IDF crypto bindings
+
+The P4 calls ESP-IDF hardware AES and `esp_fill_random` directly from Rust. [The generated bindings](main/esp_crypto.rs) are checked in so Cargo and CI can build the Rust archive offline. Both firmware profiles require hardware AES. The C build checks the SDK's AES context size and alignment against the layout used by Rust.
+
+When updating ESP-IDF, activate the P4 toolchain, install libclang and regenerate the bindings from the SDK headers. Review the generated diff and the layout check in `main/main.c`, then rerun the host check and both firmware profiles.
+
+```sh
+cargo install bindgen-cli --version 0.73.2 --locked
+tools/generate-crypto-bindings.sh
+git diff -- main/esp_crypto.rs
+```
 
 ## Updating the protocol core
 

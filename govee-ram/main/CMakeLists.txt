@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.c" "lamp_frame.c" INCLUDE_DIRS "." WHOLE_ARCHIVE)
+idf_component_register(SRCS "main.c" INCLUDE_DIRS "." WHOLE_ARCHIVE)
 
 # CI can supply the cross-compiled archive from the runner outside the IDF container.
 if(NOT RUST_APP_ARCHIVE)
@@ -11,7 +11,7 @@ if(NOT RUST_APP_ARCHIVE)
                 "${CARGO}" build --release --locked --offline --target "${TARGET_TRIPLE}"
                 --target-dir "${RUST_TARGET_DIR}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
-        DEPENDS app.rs codec.rs ../Cargo.toml ../Cargo.lock
+        DEPENDS app.rs codec.rs esp_crypto.rs ../Cargo.toml ../Cargo.lock
                 ../vendor/govee-h6076-core/Cargo.toml ../vendor/govee-h6076-core/src/lib.rs
                 ../vendor/govee-h6076-core/src/session.rs
         VERBATIM)
