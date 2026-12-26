@@ -4,7 +4,7 @@ The ESP32-P4 runs a Rust service that reads lamp power through the factory ESP32
 
 ## Connection management
 
-[The Rust application](main/app.rs) keeps a session key per lamp. [The ESP-IDF adapter](main/main.c) routes notifications and discovery results through separate queues per connection. Scanning ignores unknown lamps and rejects ambiguous suffixes. Setup runs serially, and healthy sessions can stay connected during other reads.
+[The Rust application](main/app.rs) keeps one [protocol session](vendor/govee-h6076-core/src/session.rs) per lamp and resets it on reconnect. [The ESP-IDF adapter](main/main.c) routes notifications and discovery results through separate queues per connection. Scanning ignores unknown lamps and rejects ambiguous suffixes. Setup runs serially, and healthy sessions can stay connected during other reads.
 
 The P4 allows four connections. The factory C6 on the test board returned HCI connection limit exceeded (0x09) after three. When that happens, the service remembers the limit and releases a lamp it has already read to make room for the next one. It rotates which lamp gives up its slot. Each round reports two separate counts. For example, `read 4/4, active 3` means all four lamps responded during the round and three links remain open.
 
@@ -12,7 +12,7 @@ The service waits two seconds between rounds, scans again for missing lamps and 
 
 ## Build and test in RAM
 
-Use ESP-IDF v5.5.7 with the ESP32-P4 toolchain and its pinned esptool 4.x environment. Source the IDF export script so ESP_IDF_VERSION is `5.5`, which selects the Wi-Fi Remote component's matching Kconfig. Run these commands in this directory.
+Use stable Rust (edition 2024) with Cargo and ESP-IDF v5.5.7 with the ESP32-P4 toolchain and its pinned esptool 4.x environment. Source the IDF export script so ESP_IDF_VERSION is `5.5`, which selects the Wi-Fi Remote component's matching Kconfig. Run these commands in this directory.
 
 1. Copy `main/targets.h.example` to `main/targets.h` on first setup. Supply one to four unique four-character suffixes from the Bluetooth names. Keep the local header out of Git.
 2. Use a fresh sdkconfig when switching from the earlier one-connection build. Preserve any local overrides first.
@@ -49,9 +49,24 @@ Do not use generic IDF flash instructions. They would normally select the factor
 ## Offline checks
 
 ```sh
-rustfmt --edition 2024 --check main/app.rs
-rustc --edition 2024 -D warnings --test main/app.rs -o /tmp/lamp-tests
-/tmp/lamp-tests
+cargo fmt --all --check
+cargo test --workspace --locked --offline
+cargo build --release --locked --offline --target riscv32imafc-unknown-none-elf
 ```
 
-CI uses synthetic lamp IDs to build both RAM modes and the continuous profile. With IDF_PATH set and the existing private govee_h6076 package available, `python test/check_frames.py` also compares the C packet codec with the local reference.
+CI builds both RAM modes and the continuous profile using synthetic lamp IDs. With `IDF_PATH` set and the `govee_h6076` Python package installed, `python test/check_frames.py` exercises the Rust session and its mbedTLS adapter against the SDK through the handshake, power query and power command. Use the original Python SDK for an independent reference.
+
+## Updating the protocol core
+
+[The vendored crate](vendor/govee-h6076-core) is an unmodified MIT-licensed snapshot of `govee-h6076-core` version 0.2.0 from the SDK's `rust/core` directory. It owns handshake sequencing and timeouts, session keys, framing, cipher orchestration and acknowledgement matching. ESP-IDF supplies AES and random bytes. Cargo builds from this tree offline without access to the SDK repository.
+
+To sync a reviewed SDK revision, set `SDK` to its checkout and `REV` to its commit. From this directory, export only the approved crate files. CI compares the snapshot's Git tree ID against [the source tree ID](vendor/core.tree).
+
+```sh
+git -C "$SDK" archive "$REV:rust/core" Cargo.toml LICENSE src tests | tar -x -C vendor/govee-h6076-core
+git -C "$SDK" rev-parse "$REV:rust/core" > vendor/core.tree
+git add vendor
+test "$(git rev-parse "$(git write-tree):govee-ram/vendor/govee-h6076-core")" = "$(cat vendor/core.tree)"
+```
+
+For a new crate version, update the version in `Cargo.toml` and this section, then run `cargo generate-lockfile --offline`. Repeat the offline checks and firmware builds before committing.

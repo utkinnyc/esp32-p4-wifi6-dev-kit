@@ -1,21 +1,25 @@
 //! The board application. ESP-IDF owns startup, the scheduler and the BLE stack.
 #![cfg_attr(not(test), no_std)]
 
-#[derive(Clone, Copy)]
-enum Request {
-    First,
-    Confirm,
-    Read,
-    Set(bool),
-}
+#[cfg(not(test))]
+mod codec;
+
+use govee_h6076_core::{self as protocol, Frame, Reply, Session};
+
+const COMMAND_TIMEOUT_MS: u32 = 2200;
 
 trait Lamp {
-    fn exchange(&mut self, request: Request) -> Option<u8>;
+    fn session(&mut self) -> &mut Session;
+    fn random(&self) -> [u8; 17];
+    fn exchange(&mut self, plain: Frame, timeout: u32) -> Option<Reply>;
     fn report(&self, on: bool);
 }
 
 fn power(lamp: &mut impl Lamp) -> Option<bool> {
-    match lamp.exchange(Request::Read)? {
+    let Reply::Command(reply) = lamp.exchange(protocol::keep_alive(), COMMAND_TIMEOUT_MS)? else {
+        return None;
+    };
+    match reply[2] {
         0 => Some(false),
         1 => Some(true),
         _ => None,
@@ -23,13 +27,17 @@ fn power(lamp: &mut impl Lamp) -> Option<bool> {
 }
 
 fn probe(lamp: &mut impl Lamp, check_command: bool) -> Option<()> {
-    lamp.exchange(Request::First)?;
-    // Some lamps accept the session without sending the second acknowledgement.
-    let _ = lamp.exchange(Request::Confirm);
+    while !lamp.session().is_ready() {
+        let random = lamp.random();
+        let (request, timeout) = lamp.session().next_handshake(&random)?;
+        if lamp.exchange(request, timeout).is_none() {
+            lamp.session().on_timeout();
+        }
+    }
     let original = power(lamp)?;
     lamp.report(original);
     if check_command {
-        lamp.exchange(Request::Set(original))?;
+        lamp.exchange(protocol::power(original), COMMAND_TIMEOUT_MS)?;
         if power(lamp)? != original {
             return None;
         }
@@ -121,9 +129,6 @@ fn active(links: &[impl Link]) -> usize {
 mod board {
     use super::*;
 
-    type Key = [u8; 16];
-    type Frame = [u8; 20];
-
     unsafe extern "C" {
         fn ble_scan(initial: bool) -> bool;
         fn ble_found(index: u32) -> bool;
@@ -138,58 +143,46 @@ mod board {
         fn report_round(reads: u32, connected: u32, total: u32);
         fn pause_ms(ms: u32);
         fn abort() -> !;
-
-        static lamp_initial_key: Key;
-        fn lamp_handshake(step: u8, frame: *mut Frame) -> bool;
-        fn lamp_query(key: *const Key, frame: *mut Frame) -> bool;
-        fn lamp_power(key: *const Key, on: bool, frame: *mut Frame) -> bool;
-        fn lamp_decode(key: *const Key, frame: *const Frame, plain: *mut Frame) -> bool;
     }
 
-    struct Session {
+    struct BoardLamp {
         index: u32,
-        key: Key,
+        session: Session,
     }
 
-    impl Lamp for Session {
+    impl Lamp for BoardLamp {
+        fn session(&mut self) -> &mut Session {
+            &mut self.session
+        }
+
+        fn random(&self) -> [u8; 17] {
+            codec::random()
+        }
+
         fn report(&self, on: bool) {
             // SAFETY: The adapter receives only values, with the zero-based index from app_main.
             unsafe { report_power(self.index, on) }
         }
 
-        fn exchange(&mut self, request: Request) -> Option<u8> {
-            let mut wire = [0; 20];
-            // SAFETY: The C codec and queue functions synchronously consume fixed-size
-            // buffers. Neither adapter retains the pointers after returning.
+        fn exchange(&mut self, plain: Frame, timeout: u32) -> Option<Reply> {
+            let mut wire = plain;
+            if !self.session.encode(&mut wire, codec::aes).ok()? {
+                return None;
+            }
+            // SAFETY: the queue adapters copy a whole frame without retaining pointers.
             unsafe {
-                let (op, sub, timeout, encoded) = match request {
-                    Request::First => (0xe7, 1, 6000, lamp_handshake(1, &mut wire)),
-                    Request::Confirm => (0xe7, 2, 1000, lamp_handshake(2, &mut wire)),
-                    Request::Read => (0xaa, 1, 2200, lamp_query(&self.key, &mut wire)),
-                    Request::Set(on) => (0x33, 1, 2200, lamp_power(&self.key, on, &mut wire)),
-                };
-                if !encoded || !ble_send(self.index, &wire) {
+                if !ble_send(self.index, &wire) {
                     return None;
                 }
-                let key = if op == 0xe7 {
-                    &lamp_initial_key
-                } else {
-                    &self.key
-                };
                 let started = probe_time_ms();
-                let mut reply = [0; 20];
                 loop {
                     let elapsed = probe_time_ms().wrapping_sub(started);
                     if elapsed >= timeout || !ble_recv(self.index, &mut wire, timeout - elapsed) {
                         return None;
                     }
-                    if !lamp_decode(key, &wire, &mut reply) || reply[..2] != [op, sub] {
-                        continue;
+                    if let Ok(Some(reply)) = self.session.receive(&plain, &wire, codec::aes) {
+                        return Some(reply);
                     }
-                    if matches!(request, Request::First) {
-                        self.key.copy_from_slice(&reply[2..18]);
-                    }
-                    return Some(reply[2]);
                 }
             }
         }
@@ -197,7 +190,7 @@ mod board {
 
     // SAFETY: The main task owns the sessions. Indices are bounded by the
     // static C target array, and no C operation retains a Rust pointer.
-    impl Link for Session {
+    impl Link for BoardLamp {
         fn connected(&self) -> bool {
             unsafe { ble_connected(self.index) }
         }
@@ -205,7 +198,7 @@ mod board {
             unsafe { ble_found(self.index) }
         }
         fn open(&mut self) -> Open {
-            self.key.fill(0);
+            self.session = Session::new(true);
             unsafe {
                 match ble_open(self.index) {
                     1 => Open::Full,
@@ -218,15 +211,16 @@ mod board {
             unsafe { pause_ms(300) }
         }
         fn close(&mut self) -> bool {
+            self.session = Session::new(true);
             unsafe { ble_close(self.index) }
         }
     }
 
     #[unsafe(no_mangle)]
     pub extern "C" fn run_lamps(count: u32, continuous: bool, check_command: bool) -> u32 {
-        let mut sessions: [Session; 4] = core::array::from_fn(|i| Session {
+        let mut sessions: [BoardLamp; 4] = core::array::from_fn(|i| BoardLamp {
             index: i as u32,
-            key: [0; 16],
+            session: Session::new(true),
         });
         let links = &mut sessions[..count as usize];
         let mut pool = Pool::default();
@@ -246,14 +240,14 @@ mod board {
                 if !continuous {
                     rounds += 1;
                     if rounds == 4 {
-                        for link in links.iter() {
-                            if !ble_close(link.index) {
+                        for link in links.iter_mut() {
+                            if !link.close() {
                                 return 0;
                             }
                         }
                         return read;
                     }
-                    if rounds == 2 && active(links) == links.len() && !ble_close(0) {
+                    if rounds == 2 && active(links) == links.len() && !links[0].close() {
                         return 0;
                     }
                 }
@@ -275,6 +269,7 @@ mod tests {
     use std::collections::VecDeque;
 
     struct Fake {
+        session: Session,
         responses: VecDeque<Option<u8>>,
         writes: Vec<bool>,
         found: bool,
@@ -286,15 +281,34 @@ mod tests {
     }
     impl Lamp for Fake {
         fn report(&self, _: bool) {}
-        fn exchange(&mut self, request: Request) -> Option<u8> {
-            if let Request::Set(on) = request {
-                self.writes.push(on);
+        fn session(&mut self) -> &mut Session {
+            &mut self.session
+        }
+        fn random(&self) -> [u8; 17] {
+            [7; 17]
+        }
+        fn exchange(&mut self, request: Frame, timeout: u32) -> Option<Reply> {
+            if request == protocol::power(true) || request == protocol::power(false) {
+                self.writes.push(request[2] == 1);
             }
-            self.responses.pop_front().unwrap()
+            assert_eq!(
+                timeout,
+                match request[..2] {
+                    [0xe7, 1] => 6000,
+                    [0xe7, 2] => 1000,
+                    _ => COMMAND_TIMEOUT_MS,
+                }
+            );
+            let value = self.responses.pop_front().unwrap()?;
+            let mut reply = protocol::frame(&[request[0], request[1], value]);
+            let identity = |_: &protocol::Key, _: bool, _: &mut protocol::Key| Ok::<_, ()>(());
+            assert!(self.session.encode(&mut reply, identity).unwrap());
+            self.session.receive(&request, &reply, identity).unwrap()
         }
     }
     fn fake(responses: &[Option<u8>]) -> Fake {
         Fake {
+            session: Session::new(true),
             responses: responses.iter().copied().collect(),
             writes: vec![],
             found: true,
@@ -346,6 +360,7 @@ mod tests {
             self.found
         }
         fn open(&mut self) -> Open {
+            self.session = Session::new(true);
             self.opens += 1;
             if std::mem::take(&mut self.full_once) {
                 return Open::Full;
