@@ -4,7 +4,7 @@ The ESP32-P4 runs a Rust service that reads lamp power through the factory ESP32
 
 ## Connection management
 
-[The Rust application](main/app.rs) keeps a session key per lamp. [The ESP-IDF adapter](main/main.c) routes notifications and discovery results through separate queues per connection. Scanning ignores unknown lamps and rejects ambiguous suffixes. Setup runs serially, and healthy sessions can stay connected during other reads.
+[The Rust application](main/app.rs) keeps one [protocol session](vendor/govee-h6076-core/src/session.rs) per lamp and resets it on reconnect. [The ESP-IDF adapter](main/main.c) routes notifications and discovery results through separate queues per connection. Scanning ignores unknown lamps and rejects ambiguous suffixes. Setup runs serially, and healthy sessions can stay connected during other reads.
 
 The P4 allows four connections. The factory C6 on the test board returned HCI connection limit exceeded (0x09) after three. When that happens, the service remembers the limit and releases a lamp it has already read to make room for the next one. It rotates which lamp gives up its slot. Each round reports two separate counts. For example, `read 4/4, active 3` means all four lamps responded during the round and three links remain open.
 
@@ -54,16 +54,16 @@ cargo test --workspace --locked --offline
 cargo build --release --locked --offline --target riscv32imafc-unknown-none-elf
 ```
 
-CI builds both RAM modes and the continuous profile using synthetic lamp IDs. With `IDF_PATH` set and the `govee_h6076` Python package installed, `python test/check_frames.py` compares the Rust codec and its mbedTLS adapter against the SDK. Use the original Python SDK for an independent reference.
+CI builds both RAM modes and the continuous profile using synthetic lamp IDs. With `IDF_PATH` set and the `govee_h6076` Python package installed, `python test/check_frames.py` exercises the Rust session and its mbedTLS adapter against the SDK through the handshake, power query and power command. Use the original Python SDK for an independent reference.
 
 ## Updating the protocol core
 
-[The vendored crate](vendor/govee-h6076-core) is an unmodified MIT-licensed snapshot of `govee-h6076` version 0.1.0, directory `rust/core`. It supplies framing, checksums and the protocol's stream tail. ESP-IDF supplies AES and random bytes. Cargo builds from this tree offline without access to the SDK repository.
+[The vendored crate](vendor/govee-h6076-core) is an unmodified MIT-licensed snapshot of `govee-h6076-core` version 0.2.0 from the SDK's `rust/core` directory. It owns handshake sequencing and timeouts, session keys, framing, cipher orchestration and acknowledgement matching. ESP-IDF supplies AES and random bytes. Cargo builds from this tree offline without access to the SDK repository.
 
 To sync a reviewed SDK revision, set `SDK` to its checkout and `REV` to its commit. From this directory, export only the approved crate files. CI compares the snapshot's Git tree ID against [the source tree ID](vendor/core.tree).
 
 ```sh
-git -C "$SDK" archive "$REV:rust/core" Cargo.toml LICENSE src/lib.rs | tar -x -C vendor/govee-h6076-core
+git -C "$SDK" archive "$REV:rust/core" Cargo.toml LICENSE src tests | tar -x -C vendor/govee-h6076-core
 git -C "$SDK" rev-parse "$REV:rust/core" > vendor/core.tree
 git add vendor
 test "$(git rev-parse "$(git write-tree):govee-ram/vendor/govee-h6076-core")" = "$(cat vendor/core.tree)"

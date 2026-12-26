@@ -13,6 +13,7 @@ if(NOT RUST_APP_ARCHIVE)
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
         DEPENDS app.rs codec.rs ../Cargo.toml ../Cargo.lock
                 ../vendor/govee-h6076-core/Cargo.toml ../vendor/govee-h6076-core/src/lib.rs
+                ../vendor/govee-h6076-core/src/session.rs
         VERBATIM)
     add_custom_target(lamp_app DEPENDS "${RUST_APP_ARCHIVE}")
     add_dependencies(${COMPONENT_LIB} lamp_app)

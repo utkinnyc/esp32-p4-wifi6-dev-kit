@@ -44,40 +44,31 @@ static inline void esp_fill_random(void *dst, size_t len) {
 
 def check(lib):
     buf = c.POINTER(c.c_ubyte)
-    for fn, args in [
-        (lib.lamp_handshake, [c.c_uint8, buf]),
-        (lib.lamp_query, [c.c_char_p, buf]),
-        (lib.lamp_power, [c.c_char_p, c.c_bool, buf]),
-        (lib.lamp_decode, [c.c_char_p, c.c_char_p, buf]),
-    ]:
-        fn.argtypes = args
-        fn.restype = c.c_bool if fn in (lib.lamp_decode, lib.lamp_handshake) else None
-    wire = (c.c_ubyte * 20)()
-    plain = (c.c_ubyte * 20)()
+    lib.lamp_session.argtypes = [c.c_char_p, c.c_char_p, c.c_char_p, c.c_bool, buf, buf]
+    lib.lamp_session.restype = c.c_bool
+    requests = (c.c_ubyte * 80)()
+    decoded = (c.c_ubyte * 20)()
     initial = protocol.FrameCipher(protocol.PRE_SHARED_KEY)
-    for step in (1, 2):
-        assert lib.lamp_handshake(step, wire)
-        assert initial.decrypt(bytes(wire)) == protocol.frame(0xe7, step, *range(17))
-    assert not lib.lamp_handshake(3, wire)
+    handshake = b"".join(initial.encrypt(protocol.frame(0xe7, step, *range(17))) for step in (1, 2))
+    confirm = initial.encrypt(protocol.frame(0xe7, 2))
 
     for key in (bytes(16), bytes(range(16)), bytes(reversed(range(16))), os.urandom(16)):
-        reply = protocol.frame(0xe7, 1, *key)
-        assert lib.lamp_decode(protocol.PRE_SHARED_KEY, initial.encrypt(reply), plain)
-        assert bytes(plain) == reply
+        key_reply = initial.encrypt(protocol.frame(0xe7, 1, *key))
         cipher = protocol.FrameCipher(key)
-        lib.lamp_query(key, wire)
-        assert bytes(wire) == cipher.encrypt(protocol.keep_alive())
         for on in (False, True):
-            lib.lamp_power(key, on, wire)
-            assert bytes(wire) == cipher.encrypt(protocol.power(on))
             status = protocol.frame(0xaa, 1, int(on))
             packet = cipher.encrypt(status)
-            assert lib.lamp_decode(key, packet, plain)
-            assert bytes(plain) == status
+            assert lib.lamp_session(key_reply, confirm, packet, on, requests, decoded)
+            assert bytes(decoded) == status
+            assert bytes(requests) == (handshake + cipher.encrypt(protocol.keep_alive())
+                                      + cipher.encrypt(protocol.power(on)))
             corrupt = packet[:-1] + bytes([packet[-1] ^ 1])
-            assert not lib.lamp_decode(key, corrupt, plain)
-            assert bytes(plain) == bytes(20)
-    print('H6076 handshake, query, power, replies and invalid checksum: OK')
+            unrelated = cipher.encrypt(protocol.power(on))
+            for invalid in (corrupt, unrelated):
+                assert not lib.lamp_session(key_reply, confirm, invalid, on, requests, decoded)
+                assert bytes(decoded) == bytes(20)
+            assert not lib.lamp_session(confirm, key_reply, packet, on, requests, decoded)
+    print('H6076 session, query, power, wrong replies and invalid checksum: OK')
 
 
 if __name__ == '__main__':
