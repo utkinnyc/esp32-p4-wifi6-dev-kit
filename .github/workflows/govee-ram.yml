@@ -16,16 +16,25 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Test Rust logic and build the P4 application library
+        working-directory: govee-ram
+        run: |
+          rustup target add riscv32imafc-unknown-none-elf
+          rustfmt --edition 2024 --check main/app.rs
+          rustc --edition 2024 -D warnings --test main/app.rs -o "$RUNNER_TEMP/lamp-tests"
+          "$RUNNER_TEMP/lamp-tests"
+          rustc --edition 2024 --crate-type staticlib --target riscv32imafc-unknown-none-elf \
+            -C panic=abort -C opt-level=s -D warnings main/app.rs -o "$RUNNER_TEMP/liblamp_app.a"
       - name: Build both modes and check RAM addresses without hardware
         run: |
-          docker run --rm -e IDF_TARGET=esp32p4 -v "$PWD/govee-ram:/src:ro" espressif/idf:v5.5.7 bash -euo pipefail -c '
+          docker run --rm -e IDF_TARGET=esp32p4 -v "$RUNNER_TEMP/liblamp_app.a:/liblamp_app.a:ro" -v "$PWD/govee-ram:/src:ro" espressif/idf:v5.5.7 bash -euo pipefail -c '
             work=$(mktemp -d)
             cp -R /src/. "$work/"
             cd "$work"
             cp main/targets.h.example main/targets.h
-            idf.py build
+            idf.py -D RUST_APP_ARCHIVE=/liblamp_app.a build
             python test/run_ram.py --check-only
             echo "#define CHECK_SAME_POWER" >> main/targets.h
-            idf.py build
+            idf.py -D RUST_APP_ARCHIVE=/liblamp_app.a build
             python test/run_ram.py --check-only
           '

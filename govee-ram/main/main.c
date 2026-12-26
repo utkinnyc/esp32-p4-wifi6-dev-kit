@@ -13,7 +13,7 @@
 #include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
-#include "lamp_frame.h"
+#include "adapter.h"
 #include "targets.h"
 
 #define REPORT(fmt, ...) printf("lamp-test: " fmt "\n", ##__VA_ARGS__)
@@ -147,7 +147,7 @@ static int subscribed(uint16_t c, const struct ble_gatt_error *err, struct ble_g
     return 0;
 }
 
-static bool subscribe(void)
+bool ble_subscribe(void)
 {
     start = end = recv_handle = recv_end = send_handle = cccd = 0;
     if (!wait_for(DISCOVER, ble_gattc_disc_svc_by_uuid(conn, &service.u, svc_cb, NULL), 5000) || !start)
@@ -164,94 +164,99 @@ static bool subscribe(void)
     return wait_for(SUBSCRIBE, ble_gattc_write_flat(conn, cccd, enable, 2, subscribed, NULL), 5000);
 }
 
-static bool exchange(uint8_t request[20], const uint8_t key[16], uint8_t op, uint8_t sub,
-                     uint8_t reply[20], unsigned ms)
+bool ble_send(const uint8_t frame[20])
 {
-    uint8_t wire[20];
     xQueueReset(packets);
-    if (ble_gattc_write_no_rsp_flat(conn, send_handle, request, 20))
-        return false;
-    TickType_t started = xTaskGetTickCount(), elapsed = 0, limit = pdMS_TO_TICKS(ms);
-    while (elapsed < limit && xQueueReceive(packets, wire, limit - elapsed)) {
-        if (lamp_decode(key, wire, reply) && reply[0] == op && reply[1] == sub)
-            return true;
-        elapsed = xTaskGetTickCount() - started;
-    }
-    return false;
+    return !ble_gattc_write_no_rsp_flat(conn, send_handle, frame, 20);
 }
 
-static bool probe(unsigned index)
+bool ble_recv(uint8_t frame[20], uint32_t timeout_ms)
 {
-    uint8_t request[20], reply[20], key[16];
-    if (!subscribe())
-        return false;
-    if (!lamp_handshake(1, request) || !exchange(request, lamp_initial_key, 0xe7, 1, reply, 6000))
-        return false;
-    memcpy(key, reply + 2, sizeof key);
-    if (!lamp_handshake(2, request))
-        return false;
-    // The lamp can accept the session even if its second confirmation is late.
-    exchange(request, lamp_initial_key, 0xe7, 2, reply, 1000);
-    if (!lamp_query(key, request) || !exchange(request, key, 0xaa, 1, reply, 2200) || reply[2] > 1)
-        return false;
-    const bool on = reply[2];
-    REPORT("lamp %u power=%s", index, on ? "on" : "off");
-#ifdef CHECK_SAME_POWER
-    if (!lamp_power(key, on, request) || !exchange(request, key, 0x33, 1, reply, 2200))
-        return false;
-    if (!lamp_query(key, request) || !exchange(request, key, 0xaa, 1, reply, 2200) || reply[2] != on)
-        return false;
-    REPORT("lamp %u same-state command acknowledged, readback matches", index);
-#endif
-    return true;
+    return xQueueReceive(packets, frame, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
+uint32_t probe_time_ms(void)
+{
+    return xTaskGetTickCount() * portTICK_PERIOD_MS;
 }
 
 static void host(void *arg) { nimble_port_run(); }
 static void synced(void) { signal_result(SYNC, 0); }
 
-void app_main(void)
+bool ble_start_scan(void)
 {
     REPORT("P4 RAM test, free heap %u", (unsigned)esp_get_free_heap_size());
     events = xQueueCreate(8, sizeof(struct result));
     packets = xQueueCreate(10, 20);
     if (!events || !packets)
-        return;
+        return false;
     esp_log_level_set("*", ESP_LOG_INFO);
     esp_hosted_connect_to_slave();
     // Factory C6 already exposes BLE over SDIO. Newer FeatureControl RPCs timed out here.
     REPORT("Using the running C6 Bluetooth controller");
     if (nimble_port_init() != ESP_OK) {
         REPORT("NimBLE init failed");
-        return;
+        return false;
     }
     ble_hs_cfg.sync_cb = synced;
     nimble_port_freertos_init(host);
     if (!wait_for(SYNC, 0, 12000) || ble_hs_id_infer_auto(0, &own_type))
-        return;
+        return false;
     REPORT("BLE ready, scanning");
     struct ble_gap_disc_params params = {.itvl = 0x50, .window = 0x50};
-    if (!wait_for(SCAN, ble_gap_disc(own_type, 7000, &params, gap, NULL), 9000))
-        return;
-    unsigned passed = 0;
-    for (size_t i = 0; i < sizeof lamps / sizeof *lamps; i++) {
-        struct lamp *l = &lamps[i];
-        if (!l->found || l->duplicate)
-            continue;
-        REPORT("connecting lamp %u", (unsigned)i + 1);
-        if (!wait_for(CONNECT, ble_gap_connect(own_type, &l->addr, 7000, NULL, gap, NULL), 9000)) {
-            // A connection can drop before the CONNECT event. Retry before sending any command.
-            if (ble_gap_conn_active())
-                break;
-            vTaskDelay(pdMS_TO_TICKS(300));
-            if (!wait_for(CONNECT, ble_gap_connect(own_type, &l->addr, 7000, NULL, gap, NULL), 9000))
-                continue;
-        }
-        if (probe(i + 1))
-            passed++;
-        else
-            REPORT("lamp %u failed", (unsigned)i + 1);
-        if (!wait_for(DISCONNECT, ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM), 3000))
-            break;
-    }
-    REPORT("DONE %u/%u", passed, (unsigned)(sizeof lamps / sizeof *lamps));
+    return wait_for(SCAN, ble_gap_disc(own_type, 7000, &params, gap, NULL), 9000);
+}
+
+bool ble_found(uint32_t index)
+{
+    return index < sizeof lamps / sizeof *lamps && lamps[index].found && !lamps[index].duplicate;
+}
+
+bool ble_open(uint32_t index)
+{
+    if (!ble_found(index))
+        return false;
+    REPORT("connecting lamp %u", (unsigned)index + 1);
+    return wait_for(CONNECT, ble_gap_connect(own_type, &lamps[index].addr, 7000, NULL, gap, NULL), 9000);
+}
+
+bool ble_can_retry(void)
+{
+    if (ble_gap_conn_active())
+        return false;
+    vTaskDelay(pdMS_TO_TICKS(300));
+    return true;
+}
+
+bool ble_close(void)
+{
+    return wait_for(DISCONNECT, ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM), 3000);
+}
+
+void report_power(uint32_t index, bool on)
+{
+    REPORT("lamp %u power=%s", (unsigned)index + 1, on ? "on" : "off");
+}
+
+void report_result(uint32_t index, bool ok)
+{
+    if (!ok)
+        REPORT("lamp %u failed", (unsigned)index + 1);
+#ifdef CHECK_SAME_POWER
+    else
+        REPORT("lamp %u same-state command acknowledged, readback matches", (unsigned)index + 1);
+#endif
+}
+
+void app_main(void)
+{
+    const unsigned count = sizeof lamps / sizeof *lamps;
+#ifdef CHECK_SAME_POWER
+    const bool check_command = true;
+#else
+    const bool check_command = false;
+#endif
+    REPORT("Rust + ESP-IDF: %s", check_command ? "same-state command" : "read only");
+    unsigned passed = run_lamps(count, check_command);
+    REPORT("DONE %u/%u", passed, count);
 }
